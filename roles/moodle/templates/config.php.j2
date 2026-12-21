@@ -1,0 +1,24 @@
+<?php  // {{ ansible_managed }}
+unset($CFG);
+global $CFG;
+$CFG = new stdClass();
+
+$CFG->dbtype    = 'mariadb';
+$CFG->dblibrary = 'native';
+$CFG->dbhost    = 'localhost';
+$CFG->dbname    = '{{ moodle_db }}';
+$CFG->dbuser    = '{{ moodle_db_user }}';
+$CFG->dbpass    = '{{ moodle_db_password }}';
+$CFG->prefix    = 'mdl_';
+$CFG->dboptions = array(
+    'dbpersist'   => 0,
+    'dbsocket'    => '{{ mariadb_socket }}',
+    'dbcollation' => 'utf8mb4_unicode_ci',
+);
+
+$CFG->wwwroot   = '{{ moodle_wwwroot }}';
+$CFG->dataroot  = '{{ moodle_data }}';
+$CFG->admin     = 'admin';
+$CFG->directorypermissions = 02770;
+
+require_once(__DIR__ . '/lib/setup.php');

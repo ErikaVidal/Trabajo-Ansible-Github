@@ -1,0 +1,47 @@
+---
+# Igual que el rol mariadb: la 1ra vez root entra por socket sin contrasena;
+# despues usa la del vault. Asi el rol funciona solo en un HOST limpio.
+- name: Poner contrasena a root de MariaDB
+  community.mysql.mysql_user:
+    name: root
+    host: localhost
+    password: "{{ mariadb_root_password }}"
+    check_implicit_admin: true
+    login_user: root
+    login_password: "{{ mariadb_root_password }}"
+    login_unix_socket: "{{ mariadb_socket }}"
+  no_log: true
+
+- name: Borrar usuarios anonimos
+  community.mysql.mysql_user:
+    name: ""
+    host_all: true
+    state: absent
+    login_user: root
+    login_password: "{{ mariadb_root_password }}"
+    login_unix_socket: "{{ mariadb_socket }}"
+  no_log: true
+
+# Moodle exige utf8mb4 (acentos, emojis) con collation utf8mb4_unicode_ci
+- name: Crear la base de datos de Moodle (utf8mb4)
+  community.mysql.mysql_db:
+    name: "{{ moodle_db }}"
+    encoding: utf8mb4
+    collation: utf8mb4_unicode_ci
+    state: present
+    login_user: root
+    login_password: "{{ mariadb_root_password }}"
+    login_unix_socket: "{{ mariadb_socket }}"
+  no_log: true
+
+- name: Crear el usuario de Moodle con permisos solo sobre su base
+  community.mysql.mysql_user:
+    name: "{{ moodle_db_user }}"
+    host: localhost
+    password: "{{ moodle_db_password }}"
+    priv: "{{ moodle_db }}.*:ALL"
+    state: present
+    login_user: root
+    login_password: "{{ mariadb_root_password }}"
+    login_unix_socket: "{{ mariadb_socket }}"
+  no_log: true

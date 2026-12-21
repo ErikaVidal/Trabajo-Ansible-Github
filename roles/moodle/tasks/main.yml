@@ -1,0 +1,10 @@
+---
+# Cada parte en su archivo para explicarla por separado
+- name: Paquetes, Apache y PHP para Moodle
+  ansible.builtin.import_tasks: lamp.yml
+
+- name: Base de datos de Moodle en MariaDB
+  ansible.builtin.import_tasks: database.yml
+
+- name: Descargar, configurar e instalar Moodle
+  ansible.builtin.import_tasks: moodle.yml

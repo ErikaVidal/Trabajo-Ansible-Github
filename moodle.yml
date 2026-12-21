@@ -1,0 +1,9 @@
+---
+# 2nd Instancia: desplegar SOLO Moodle (con su Apache, PHP y MariaDB)
+# Ejecutar: time ansible-playbook moodle.yml --ask-vault-pass
+- name: Desplegar Moodle en openSUSE 16.0
+  hosts: aso_servers
+  become: true
+  gather_facts: false   # el rol no usa facts: se ahorra ese paso
+  roles:
+    - { role: moodle, tags: [moodle] }

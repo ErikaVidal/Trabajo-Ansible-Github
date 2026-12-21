@@ -1,0 +1,139 @@
+---
+- name: Ver si el codigo de Moodle ya esta descomprimido
+  ansible.builtin.stat:
+    path: "{{ moodle_dir }}/version.php"
+  register: moodle_code
+
+- name: Descargar Moodle {{ moodle_version }} (~90 MB)
+  ansible.builtin.get_url:
+    url: "{{ moodle_url }}"
+    dest: "/tmp/moodle-{{ moodle_version }}.tgz"
+    mode: "0644"
+    timeout: 300
+  when: not moodle_code.stat.exists
+
+- name: Descomprimir Moodle en /srv/www (crea /srv/www/moodle)
+  ansible.builtin.unarchive:
+    src: "/tmp/moodle-{{ moodle_version }}.tgz"
+    dest: /srv/www
+    remote_src: true
+  when: not moodle_code.stat.exists
+
+- name: Crear moodledata (archivos de Moodle, fuera de la web)
+  ansible.builtin.file:
+    path: "{{ moodle_data }}"
+    state: directory
+    owner: wwwrun
+    group: www
+    mode: "0770"
+
+# --- SELinux: Apache debe poder ESCRIBIR en moodledata ---
+- name: Ver si SELinux esta activo
+  ansible.builtin.command: selinuxenabled
+  register: moodle_selinux
+  changed_when: false
+  failed_when: false
+
+- name: Ver si moodledata ya tiene su regla SELinux
+  ansible.builtin.shell: semanage fcontext -l -C | grep -q "{{ moodle_data }}"
+  register: moodle_fcontext
+  changed_when: false
+  failed_when: false
+  when: moodle_selinux.rc == 0
+
+- name: Regla SELinux httpd_sys_rw_content_t para moodledata
+  ansible.builtin.command: semanage fcontext -a -t httpd_sys_rw_content_t "{{ moodle_data }}(/.*)?"
+  when: moodle_selinux.rc == 0 and moodle_fcontext.rc != 0
+  changed_when: true
+
+- name: Aplicar la regla SELinux a moodledata
+  ansible.builtin.command: restorecon -R {{ moodle_data }}
+  when: moodle_selinux.rc == 0 and moodle_fcontext.rc != 0
+  changed_when: true
+
+# --- Configuracion e instalacion ---
+- name: config.php de Moodle (conexion a la base y rutas)
+  ansible.builtin.template:
+    src: config.php.j2
+    dest: "{{ moodle_dir }}/config.php"
+    owner: root
+    group: www
+    mode: "0640"
+  no_log: true
+
+- name: Publicar Moodle en http://IP/moodle
+  ansible.builtin.template:
+    src: moodle.conf.j2
+    dest: /etc/apache2/conf.d/moodle.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar apache2 (moodle)
+
+- name: Etiquetas SELinux correctas en config.php y moodle.conf
+  ansible.builtin.command: restorecon {{ moodle_dir }}/config.php /etc/apache2/conf.d/moodle.conf
+  when: moodle_selinux.rc == 0
+  changed_when: false
+
+- name: Aplicar ahora los cambios de Apache y PHP
+  ansible.builtin.meta: flush_handlers
+
+- name: Ver si Moodle ya esta instalado en la base (tabla mdl_config)
+  community.mysql.mysql_query:
+    login_db: "{{ moodle_db }}"
+    query: "SHOW TABLES LIKE 'mdl_config'"
+    login_user: root
+    login_password: "{{ mariadb_root_password }}"
+    login_unix_socket: "{{ mariadb_socket }}"
+  register: moodle_installed
+  no_log: true
+
+- name: Buscar el ejecutable de PHP
+  ansible.builtin.shell: command -v php || command -v php8
+  register: moodle_php
+  changed_when: false
+
+# Instalacion por linea de comandos (sin asistente web), como usuario de Apache
+- name: Instalar Moodle (crea tablas y administrador) - tarda unos minutos
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - wwwrun
+      - --
+      - "{{ moodle_php.stdout }}"
+      - "{{ moodle_dir }}/admin/cli/install_database.php"
+      - --agree-license
+      - --lang=en
+      - "--adminuser={{ moodle_admin_user }}"
+      - "--adminpass={{ moodle_admin_password }}"
+      - "--adminemail={{ moodle_admin_email }}"
+      - "--fullname={{ moodle_fullname }}"
+      - "--shortname={{ moodle_shortname }}"
+  when: moodle_installed.query_result[0] | length == 0
+  changed_when: true
+  no_log: true
+
+# Moodle necesita su tarea programada cada minuto (correos, limpieza, etc.)
+- name: Servicio y temporizador del cron de Moodle
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - moodle-cron.service
+    - moodle-cron.timer
+
+- name: Activar el cron de Moodle (cada minuto)
+  ansible.builtin.systemd:
+    name: moodle-cron.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Comprobar que Moodle responde
+  ansible.builtin.uri:
+    url: "{{ moodle_wwwroot }}/login/index.php"
+    status_code: 200

@@ -12,3 +12,5 @@
     - { role: samba, tags: [samba] }
     - { role: vsftpd, tags: [ftp] }
     - { role: postgresql, tags: [postgresql] }
+    # 2nd Instancia: solo corre si se pide (--tags moodle) o con moodle.yml
+    - { role: moodle, tags: [never, moodle] }

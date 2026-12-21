@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Cron de Moodle
+
+[Service]
+Type=oneshot
+User=wwwrun
+ExecStart={{ moodle_php.stdout }} {{ moodle_dir }}/admin/cli/cron.php

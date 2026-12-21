@@ -79,13 +79,13 @@ snapshot "Base"), con contrasena de root e internet.
       nano inventory/hosts.yml
 
       ansible_host: 192.168.43.209     <- IP del HOST (paso 1.2)
-      
-   Guardar: Ctrl+O, ENTER. Salir: Ctrl+X.
+
+    Guardar: Ctrl+O, ENTER. Salir: Ctrl+X.
+
+    Verificar: cat inventory/hosts.yml
 
     Si la red NO es 192.168.x.x, cambiar tambien pg_remote_network
     en group_vars/all/vars.yml (red desde la que se acepta PostgreSQL).
-
-    Verificar: cat inventory/hosts.yml
 
 
 2.5 Acceso SSH al HOST. Elegir UNA opcion:
@@ -94,11 +94,16 @@ snapshot "Base"), con contrasena de root e internet.
 
       ssh root@IP_DEL_HOST          (escribir yes y la contrasena; luego exit)
 
-      Preferentemente Opcion B - con clave SSH (sin contrasena, los comandos van SIN -k):
+    Opcion B (preferida) - con clave SSH (sin contrasena, comandos SIN -k):
 
       ssh-keygen -t ed25519         (ENTER en las 3 preguntas)
       ssh-copy-id root@IP_DEL_HOST
-      ssh root@IP_DEL_HOST
+      ssh root@IP_DEL_HOST          (solo prueba: debe entrar sin contrasena)
+      exit                          (VOLVER al MASTER antes de seguir)
+
+    OJO: los comandos ansible / ansible-playbook se ejecutan en el
+    MASTER, NUNCA dentro del ssh. Si el prompt muestra el nombre del
+    HOST, escribir exit.
 
 2.6 Probar la conexion:
 
@@ -157,6 +162,139 @@ snapshot "Base"), con contrasena de root e internet.
     aso_admin   -> vault_mariadb_app_password
     estudiante  -> vault_share_user_password
     aso_pguser  -> vault_pg_app_password
+    root MariaDB-> vault_mariadb_root_password
+
+
+=====================================================================
+ PARTE 4 - DEMOSTRACION DE LA DEFENSA (desde la terminal del MASTER)
+=====================================================================
+4.1 PostgreSQL - conectarse con psql -h -U -d y el usuario creado:
+
+      psql -h IP_DEL_HOST -U aso_pguser -d aso_pgdb
+
+        -h servidor  -U usuario  -d base de datos
+      Debe mostrar "SSL connection (protocol: TLSv1.3 ...)". Dentro:
+        SELECT current_user, current_database();
+        CREATE TABLE alumnos (id serial PRIMARY KEY, nombre text);
+        INSERT INTO alumnos (nombre) VALUES ('Erika'), ('Marco');
+        SELECT * FROM alumnos;
+        \q
+
+4.2 MariaDB - mysql -u root -p y acceder a la base de datos:
+    (root de MariaDB solo entra desde el propio servidor, por seguridad)
+
+      ssh root@IP_DEL_HOST
+      mysql -u root -p
+
+      Dentro:
+        SHOW DATABASES;
+        USE aso_db;
+        CREATE TABLE cursos (id INT AUTO_INCREMENT PRIMARY KEY, nombre VARCHAR(50));
+        INSERT INTO cursos (nombre) VALUES ('ASO'), ('Redes');
+        SELECT * FROM cursos;
+        exit
+      exit                          (volver al MASTER)
+
+4.3 Samba - acceder al recurso compartido y ver los archivos:
+    (el recurso empieza vacio: primero se sube un archivo)
+
+      echo "Hola desde el MASTER" > prueba.txt
+      smbclient //IP_DEL_HOST/aso_share -U estudiante
+
+      Dentro:
+        put prueba.txt
+        ls                          (se ve prueba.txt)
+        exit
+
+      Desde Windows: \\IP_DEL_HOST\aso_share  (usuario estudiante)
+
+4.4 phpMyAdmin - abrir en el navegador e iniciar sesion:
+
+      http://IP_DEL_HOST/phpmyadmin
+      Usuario: aso_admin  -> se ve la base aso_db con la tabla "cursos".
+      (root no entra por phpMyAdmin a proposito: AllowRoot = false)
+
+
+=====================================================================
+ PARTE 5 - 2nd INSTANCIA: ROL MOODLE
+=====================================================================
+Rol independiente "moodle": instala por si solo Apache, PHP (con las
+extensiones que pide Moodle), MariaDB y Moodle 5.0. Se prueba en un
+HOST LIMPIO ejecutando SOLO ese rol.
+
+Requisitos: los mismos de la PARTE 1 (HOST) y PARTE 2 (MASTER, pasos
+2.1 a 2.6). El HOST necesita internet (descarga ~90 MB de Moodle).
+
+5.1 Ejecutar solo Moodle (cualquiera de las dos formas):
+
+      time ansible-playbook moodle.yml --ask-vault-pass
+      time ansible-playbook site.yml --ask-vault-pass --tags moodle
+
+    (agregar -k si se usa la Opcion A del paso 2.5)
+    Tarda varios minutos (paquetes + descarga + instalacion de Moodle).
+    Resultado correcto: failed=0 y la ultima tarea
+    "Comprobar que Moodle responde" en ok.
+
+5.2 Entrar a Moodle:
+
+      http://IP_DEL_HOST/moodle
+
+      Usuario: admin   Contrasena: vault_moodle_admin_password
+      (ansible-vault view group_vars/all/vault.yml)
+
+5.3 Que hace el rol (roles/moodle/tasks/):
+      lamp.yml      Apache + mod_php8 + PHP con extensiones (intl, zip,
+                    gd, soap, sodium, opcache...), php.ini de Moodle
+                    (max_input_vars=5000), SELinux y firewall
+      database.yml  MariaDB: clave root, base "moodle" en utf8mb4 y
+                    usuario moodleuser con permisos solo en su base
+      moodle.yml    descarga Moodle 5.0, moodledata fuera de la web
+                    (SELinux httpd_sys_rw_content_t), config.php desde
+                    plantilla, Apache /moodle, instalacion por linea de
+                    comandos (install_database.php), cron cada minuto
+                    (systemd timer) y comprobacion final
+
+    Comprobar en el HOST:
+      systemctl is-active apache2 mariadb moodle-cron.timer
+      ls /srv/www/moodle /srv/moodledata
+      mysql -u root -p -e "SHOW DATABASES;"      (aparece moodle)
+
+    Nota: wwwroot = http://IP_DEL_HOST/moodle (la IP del inventario).
+    Si la IP del HOST cambia despues de instalar, Moodle redirige a la
+    IP vieja: restaurar el HOST a "Base" y volver a ejecutar.
+
+
+=====================================================================
+ PROBLEMAS COMUNES (todos se resuelven en el MASTER salvo que se diga)
+=====================================================================
+"couldn't resolve module/action 'community.general.zypper'"
+    -> faltan colecciones: paso 2.2.
+"to use the 'ssh' connection type with passwords ... install the
+ sshpass program"
+    -> zypper install -y sshpass   o usar la Opcion B (paso 2.5).
+"Attempting to decrypt but no vault secrets found"
+    -> falta --ask-vault-pass en el comando.
+"the playbook: site.yml could not be found" / "No inventory was parsed"
+    -> no se esta en la carpeta del proyecto (cd Trabajo-Ansible-Github)
+       o se esta dentro del HOST por ssh (escribir exit).
+"Connection refused"
+    -> en el HOST: paso 1.1 (SSH apagado) o IP equivocada.
+"Permission denied (publickey,password...)"
+    -> la clave SSH no esta en ese HOST (HOST nuevo o restaurado):
+       repetir ssh-copy-id, o usar -k (Opcion A).
+"REMOTE HOST IDENTIFICATION HAS CHANGED" (HOST restaurado)
+    -> ssh-keygen -R IP_DEL_HOST   (y repetir ssh-copy-id si Opcion B)
+"Could not resolve host: github.com / cdn.opensuse.org"
+    -> DNS: nmcli con mod "Wired connection 1" ipv4.dns "8.8.8.8 1.1.1.1"
+            nmcli con up "Wired connection 1"
+       (pasa en MASTER o HOST; zypper del HOST falla por lo mismo)
+"System management is locked by ... zypper" (en el HOST)
+    -> otro zypper abierto en el HOST: cerrarlo o
+       systemctl stop packagekit  y volver a ejecutar.
+"The program 'psql' can be found in following packages"
+    -> zypper install -y postgresql   (cliente psql en el MASTER)
+"Ansible is being run in a world writable directory"
+    -> chmod 755 .   (dentro del proyecto)
 
 
 ESTRUCTURA
@@ -169,6 +307,7 @@ group_vars/all/
   vault.yml.example    Plantilla del vault sin secretos
 site.yml               Playbook principal (llama a los roles)
 verify.yml             Comprobacion de servicios y puertos
+moodle.yml             2nd Instancia: ejecuta solo el rol moodle
 roles/
   apache_php/          T3  Apache + PHP, SELinux y firewall
   mariadb/             T3  MariaDB: clave root, sin anonimos, base y usuario
@@ -178,6 +317,8 @@ roles/
   vsftpd/              T3  FTP con chroot y puertos pasivos
   postgresql/          T5  PostgreSQL + php8-pgsql, clave de postgres,
                            usuario y base nuevos, conexion remota solo SSL
+  moodle/              2nd Instancia: Apache + PHP + MariaDB + Moodle 5.0
+                           (independiente de los demas roles)
 
 TAREA 4 (GitHub)
 ----------------

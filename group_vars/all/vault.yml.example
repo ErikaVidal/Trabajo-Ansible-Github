@@ -10,3 +10,7 @@ vault_phpmyadmin_blowfish_secret: "Cambiar32CaracteresExactos123456"
 vault_share_user_password: "CambiarShare123"
 vault_pg_postgres_password: "CambiarPostgres123"
 vault_pg_app_password: "CambiarPgApp123"
+# Moodle (2nd Instancia). La del admin debe tener mayuscula, minuscula,
+# numero y simbolo (politica de contrasenas de Moodle)
+vault_moodle_db_password: "CambiarMoodleDb123"
+vault_moodle_admin_password: "Moodle#Cambiar1"

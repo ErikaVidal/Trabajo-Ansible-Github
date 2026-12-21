@@ -1,0 +1,54 @@
+# 2nd Instancia: rol independiente que instala TODO lo que Moodle necesita
+# (Apache + PHP + MariaDB + Moodle). No depende de los otros roles.
+
+# Moodle 5.0: soporta PHP 8.4 (el de openSUSE Leap 16) y MariaDB 11.8
+moodle_version: "500"
+moodle_url: "https://download.moodle.org/download.php/direct/stable{{ moodle_version }}/moodle-latest-{{ moodle_version }}.tgz"
+moodle_dir: /srv/www/moodle
+# Datos de Moodle FUERA de la carpeta web (lo exige Moodle por seguridad)
+moodle_data: /srv/moodledata
+moodle_wwwroot: "http://{{ ansible_host }}/moodle"
+
+# Base de datos
+moodle_db: moodle
+moodle_db_user: moodleuser
+moodle_db_password: "{{ vault_moodle_db_password }}"
+
+# Administrador del sitio
+moodle_admin_user: admin
+moodle_admin_password: "{{ vault_moodle_admin_password }}"
+moodle_admin_email: admin@example.com
+moodle_fullname: "Moodle ASO - Grupo 10"
+moodle_shortname: "MoodleASO"
+
+# Apache + PHP con las extensiones que pide Moodle + MariaDB
+moodle_packages:
+  - apache2
+  - apache2-mod_php8
+  - php8
+  - php8-cli
+  - php8-mysql
+  - php8-ctype
+  - php8-curl
+  - php8-dom
+  - php8-exif
+  - php8-fileinfo
+  - php8-gd
+  - php8-iconv
+  - php8-intl
+  - php8-mbstring
+  - php8-opcache
+  - php8-openssl
+  - php8-soap
+  - php8-sodium
+  - php8-tokenizer
+  - php8-xmlreader
+  - php8-xmlwriter
+  - php8-zip
+  - php8-zlib
+  - mariadb
+  - mariadb-client
+  - python313-PyMySQL           # lo necesitan los modulos community.mysql
+  - policycoreutils-python-utils  # semanage (permisos SELinux de moodledata)
+  - tar
+  - gzip

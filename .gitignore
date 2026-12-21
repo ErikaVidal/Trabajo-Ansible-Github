@@ -5,3 +5,5 @@
 *.tar.gz
 # Notas internas del equipo
 Falta por hacer/
+# Configuracion local del editor/asistente
+.claude/
