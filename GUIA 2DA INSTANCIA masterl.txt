@@ -1,0 +1,400 @@
+=====================================================================
+ GUIA 2nd INSTANCIA - ROL MOODLE (paso a paso)
+ Grupo 10 "anonymous" - Repo: github.com/ErikaVidal/Trabajo-Ansible-Github
+=====================================================================
+
+QUE PIDE EL INGENIERO
+---------------------
+  "Improve ansible to add new role: Moodle"
+  - Crear un rol SEPARADO que incluya apache, php, mysql
+  - Agregar el despliegue de Moodle y sus requisitos
+  - Se clona el repo y se ejecuta SOLO el rol moodle: debe desplegar
+    Moodle completo (apache, php, mysql, paquetes requeridos y todo
+    lo necesario)
+
+QUE ES MOODLE (para explicarlo)
+-------------------------------
+  Plataforma de aulas virtuales (LMS) de codigo abierto, como un
+  "campus virtual": cursos, tareas, examenes, foros, calificaciones.
+  Esta hecha en PHP y guarda todo en una base de datos -> necesita
+  un servidor LAMP (Linux + Apache + MariaDB/MySQL + PHP).
+
+QUE SE AGREGO AL PROYECTO
+-------------------------
+  moodle.yml                         playbook que ejecuta SOLO Moodle
+  site.yml                           rol moodle con tag "never":
+                                     no corre salvo con --tags moodle
+  roles/moodle/
+    defaults/main.yml                variables (version, rutas, usuarios,
+                                     lista de paquetes)
+    tasks/main.yml                   llama a las 3 partes:
+    tasks/lamp.yml                   1) Apache + PHP + MariaDB
+    tasks/database.yml               2) base de datos de Moodle
+    tasks/moodle.yml                 3) Moodle
+    handlers/main.yml                reiniciar Apache
+    templates/config.php.j2          configuracion de Moodle
+    templates/moodle.conf.j2         Apache: publica /moodle
+    templates/moodle-php.ini.j2      ajustes de PHP para Moodle
+    templates/moodle-cron.service.j2 cron de Moodle (systemd)
+    templates/moodle-cron.timer.j2   cada minuto
+  group_vars/all/vault.yml           +2 contrasenas cifradas:
+                                     vault_moodle_db_password
+                                     vault_moodle_admin_password
+  README.txt                         PARTE 5 - 2nd INSTANCIA: MOODLE
+
+  El rol NO depende de los otros roles: en un HOST limpio instala todo
+  el solo. Lo demas del proyecto (Tareas 3, 4 y 5) quedo igual.
+
+DATOS
+-----
+  Contrasena del vault ......... mundolibre
+  URL .......................... http://IP_DEL_HOST/moodle
+  Usuario admin de Moodle ...... admin
+  Contrasena admin ............. vault_moodle_admin_password
+  Base de datos ................ moodle   (usuario moodleuser)
+  Codigo de Moodle ............. /srv/www/moodle
+  Datos de Moodle .............. /srv/moodledata  (fuera de la web)
+  Version ...................... Moodle 5.0 (soporta PHP 8.4 y
+                                 MariaDB 11.8 de openSUSE Leap 16)
+
+EN QUE MAQUINA VA CADA PASO
+---------------------------
+  PASO 0  [PC WINDOWS de Erika]  subir cambios a GitHub
+  PASO 1  [HOST]                 dejarlo limpio y ver su IP
+  PASO 2  [MASTER]               preparar (git pull, IP, clave SSH)
+  PASO 3  [MASTER]               ejecutar SOLO el rol moodle
+  PASO 4  [MASTER] + navegador   demostracion
+          [HOST] (por ssh)       evidencia desde adentro (4.4)
+  PASO 5  -                      explicar el codigo
+
+  Como saber donde estoy (mirar el prompt de la terminal):
+    suse16:~ #       -> MASTER  (aqui va TODO lo de ansible)
+    Opensuse:~ #     -> HOST    (aqui NUNCA se ejecuta ansible)
+    PS C:\...>       -> PC Windows (solo git del PASO 0)
+
+  Para ir del MASTER al HOST:    ssh root@IP_DEL_HOST
+  Para volver al MASTER:         exit
+  (el prompt cambia de suse16 a Opensuse y al reves)
+
+
+=====================================================================
+ PASO 0 - [PC WINDOWS] SUBIR LOS CAMBIOS A GITHUB 
+=====================================================================
+(No es el MASTER ni el HOST: es la PC de Erika con el repo clonado.)
+
+Si quieren repartir los commits entre los 4 (cada uno defiende su
+parte): seguir PLAN_COMMITS.txt, seccion "2nd INSTANCIA" (7 commits).
+Si sube una sola persona (Erika), usar los 5 commits de abajo.
+
+Copiar de D:\Proyecto\Aso a la carpeta del repo (mismas rutas):
+  moodle.yml
+  site.yml
+  README.txt
+  .gitignore
+  roles\moodle\            (carpeta completa)
+  group_vars\all\vault.yml
+  group_vars\all\vault.yml.example
+
+En PowerShell, dentro de la carpeta del repo:
+
+    git pull
+    git status
+
+  Deben aparecer esos archivos (modified / untracked). NO debe
+  aparecer .vault_pass ni "Falta por hacer".
+
+  5 commits, uno detras de otro (con un solo push al final):
+
+    git add group_vars/all/vault.yml group_vars/all/vault.yml.example
+    git commit -m "2nd Instancia: contrasenas de Moodle en el vault"
+
+    git add .gitignore
+    git commit -m "gitignore: ignorar configuracion local .claude"
+
+    git add roles/moodle
+    git commit -m "2nd Instancia: rol moodle (Apache, PHP, MariaDB y Moodle 5.0)"
+
+    git add moodle.yml site.yml
+    git commit -m "2nd Instancia: playbook moodle.yml y tag moodle en site.yml"
+
+    git add README.txt
+    git commit -m "README: demostracion de la defensa y Parte 5 Moodle"
+
+    git status          (debe decir "nothing to commit")
+    git push
+    git log --oneline -6   (se ven los 5 commits nuevos)
+
+
+=====================================================================
+ PASO 1 - [HOST] DEJARLO LIMPIO Y VER SU IP
+=====================================================================
+El ingeniero lo probara en un HOST sin servicios, asi que se ensaya
+igual:
+
+  VMware (ventana del HOST): VM -> Snapshot -> Revert to Snapshot:
+  Base -> encender.
+
+En la pantalla de la VM del HOST, entrar como root
+(prompt: Opensuse:~ #):
+
+    ip -4 addr                     (anotar la IP)
+    ping -c 3 opensuse.org         (debe haber internet)
+    rpm -q apache2 mariadb php8    (todos "is not installed")
+
+(Si el HOST no es el de "Base": seguir GUIA_HOST Pasos 1-9.)
+
+En el HOST no se hace nada mas: no se instala nada a mano.
+
+
+=====================================================================
+ PASO 2 - [MASTER] PREPARAR
+=====================================================================
+En la VM del MASTER, terminal como root (prompt: suse16:~ #):
+
+    zypper refresh
+    zypper install -y git ansible sshpass
+    ansible-galaxy collection install community.general community.mysql community.postgresql ansible.posix
+    git clone https://github.com/ErikaVidal/Trabajo-Ansible-Github.git
+
+
+    cd Trabajo-Ansible-Github
+    /Trabajo-Ansible-Github.git: ls
+    ls roles
+    cd ~/revision/Trabajo-Ansible-Github
+    git pull
+    ls roles                        (debe aparecer moodle)
+Desde aquí empezar maquina master
+    nano inventory/hosts.yml
+        ansible_host: IP_DEL_HOST   (Ctrl+O, ENTER, Ctrl+X)
+
+    Si se cambia la ip del host para restaurar la huella
+
+    ssh-keygen -R IP_DEL_HOST
+
+Hacer Prueba q el master pueda conectarse al host
+
+    ansible all -m ping -k --ask-vault-pass
+
+    SSH:19052004 o michu7970
+    VAULT:mundolibre
+
+Debe responder:
+   srv01 | SUCCESS
+
+Revisar que el playboock y el rol esten bien escritos
+
+    ansible-playbook moodle.yml --syntax-check --ask-vault-pass
+vault pssword: mundolibre
+
+  Debe responder:  playbook: moodle.yml
+
+hasta aquí solo se clono se cambio la ip del host y se probo la coneccion desde est snapshot puedo iniciar la instalación de los servicios snapshot "ya hecho con la coneccion del host"
+=====================================================================
+ PASO 3 - [MASTER] EJECUTAR SOLO EL ROL MOODLE
+=====================================================================
+Prompt: suse16:~/revision/Trabajo-Ansible-Github #
+(si dice Opensuse, escribir exit primero)
+
+    time ansible-playbook moodle.yml -k --ask-vault-pass      solo para servicios de Moodle(no poner esto solo de abajo este solo ionstala moodle) 
+
+    time ansible-playbook site.yml -k --ask-vault-pass --tags all,moodle     todos los servicios
+
+
+	ssh pasword: michu7970  o   19052004
+        Vault password: mundolibre 
+
+  (Otra forma, igual resultado:
+     time ansible-playbook site.yml --ask-vault-pass --tags moodle )
+
+  Tarda varios minutos. Las tareas mas largas:
+    - Instalar Apache, PHP (con extensiones de Moodle) y MariaDB
+    - Descargar Moodle (~90 MB)
+    - Descomprimir Moodle
+    - Instalar Moodle (crea tablas y administrador)  <- 2 a 5 min,
+      parece "congelado", NO cortarlo
+
+  Resultado correcto:
+    TASK [moodle : Comprobar que Moodle responde]  ok
+    PLAY RECAP ... unreachable=0  failed=0
+    real  ...    (tiempo total)
+
+  2da ejecucion (mostrar idempotencia y tiempo):
+    time ansible-playbook moodle.yml --ask-vault-pass
+    -> casi todo "ok", no descarga ni reinstala nada.
+
+=====================================================================
+ PASO 4 - DEMOSTRACION
+=====================================================================
+4.1 [MASTER] Ver la contrasena del admin:
+
+    ansible-vault view group_vars/all/vault.yml
+        -> vault_moodle_admin_password
+las contraseñas:
+use16:~/Trabajo-Ansible-Github # ansible-vault view group_vars/all/vault.yml
+Vault password: 
+vault_mariadb_root_password: "LAsnKoakXDBah81uU41o"  msyql contrasena
+vault_mariadb_app_password: "xhrztAcyTZpMZPHNYjpO"
+vault_phpmyadmin_blowfish_secret: "4ZLmepXt715U0FfeB9JmnO45BD6mJc3I"
+vault_share_user_password: "PR9nPRHBDEnG2b"
+vault_pg_postgres_password: "DzurGM4AIGt5m3epQ9iF"
+vault_pg_app_password: "Ug3r8v3JzhiXIfxAksdG"
+vault_moodle_db_password: "uFgJ05gD14q7hgg9xrFl"
+vault_moodle_admin_password: "Moodle#85FCet5h1"
+
+
+4.2 [Navegador del MASTER, de Windows o de un celular en la misma red]:
+
+    http://IP_DEL_HOST/moodle
+
+  -> pagina de Moodle "Moodle ASO - Grupo 10"
+  -> "Log in": usuario:admin + vault_moodle_admin_password (Moodle#85FCet5h1)
+  -> la 1ra vez puede pedir completar el perfil (nombre, pais,
+     zona horaria) -> llenar y "Update profile"
+
+4.3 [Navegador] Mostrar que funciona de verdad (opcional, se ve bien):
+  - Site administration -> Courses -> Add a new course
+    Nombre: "Administracion de Sistemas Operativos", corto: "ASO"
+    -> Save and display
+  - Site administration -> Notifications: estado del sitio
+  - Site administration -> Server -> Environment: todos los
+    requisitos de PHP/MariaDB en verde ("OK")
+
+4.4 [HOST, entrando por ssh desde el MASTER] Evidencia desde adentro:
+
+  Desde la terminal del MASTER (asi se puede pegar la contrasena):
+
+    ssh root@IP_DEL_HOST
+	password: 19052004
+
+postgres
+poner este códigosis sale 0
+psql -h IP_DEL_HOST -U aso_pguser -d aso_pgdb
+vault_pg_app_password: "Ug3r8v3JzhiXIfxAksdG"
+
+samba
+si da 0 poner este comando
+luego salir de psotgres 
+\q
+echo "Hola desde el MASTER" > prueba.txt
+ls
+cat prueba.txt
+smbclient //IP_DEL_HOST/aso_share -U estudiante
+contraseña: PR9nPRHBDEnG2b
+put prueba.txt
+ls
+exit
+
+  Ahora el prompt dice Opensuse:~ # (estas en el HOST):
+
+    systemctl is-active apache2 mariadb moodle-cron.timer
+        -> 3 veces active
+    ls /srv/www/moodle            (codigo de Moodle)
+    ls -ld /srv/moodledata        (drwxrwx--- wwwrun www)
+    ls -Z -d /srv/moodledata      (httpd_sys_rw_content_t)
+    php -m | grep -E "intl|zip|gd|soap|sodium|mysqli"
+    grep max_input_vars /etc/php8/conf.d/99-moodle.ini
+    systemctl list-timers | grep moodle
+
+    mysql -u root -p
+        SHOW DATABASES;              
+        USE moodle;
+        SHOW TABLES LIKE 'mdl_course';
+        SELECT id, fullname, shortname FROM mdl_course;
+        exit
+
+  Volver al MASTER:
+
+    exit
+
+  (el prompt vuelve a suse16:~ #)
+
+
+=====================================================================
+ PASO 5 - EXPLICAR EL CODIGO (Moodle) roles/moodle
+=====================================================================
+  defaults/main.yml
+    Variables: version de Moodle (500 = 5.0), rutas, nombres de base
+    y usuario, y la LISTA DE PAQUETES: apache2, mod_php8, php8,
+    php8-cli y las extensiones que Moodle exige (intl, zip, gd, curl,
+    mbstring, soap, sodium, xmlreader, opcache...) y mariadb.
+    Las contrasenas vienen del vault (no se ven).
+
+  tasks/lamp.yml  (la parte "apache, php, mysql" que pide el ingeniero)
+    - zypper instala todo en UNA sola transaccion (mas rapido)
+    - a2enmod php8 (Apache ejecuta PHP)
+    - 99-moodle.ini: max_input_vars = 5000 (Moodle no instala sin esto),
+      memoria 256M, subidas 64M
+    - SELinux: httpd_can_network_connect_db (PHP -> base de datos)
+    - inicia Apache y MariaDB, abre http en el firewall
+
+  tasks/database.yml
+    - clave de root de MariaDB (desde el vault), borra anonimos
+    - base "moodle" en utf8mb4 / utf8mb4_unicode_ci (lo exige Moodle)
+    - usuario moodleuser con permisos SOLO sobre la base moodle
+
+  tasks/moodle.yml
+    - descarga y descomprime Moodle 5.0 en /srv/www/moodle
+      (solo si no esta: idempotente)
+    - moodledata FUERA de la carpeta web (seguridad: los archivos
+      subidos no se pueden abrir directo por URL), duena wwwrun
+      (usuario de Apache), permisos 0770
+    - SELinux: semanage + restorecon -> httpd_sys_rw_content_t para
+      que Apache pueda ESCRIBIR en moodledata
+    - config.php desde plantilla: tipo de base mariadb, usuario,
+      contrasena, wwwroot (http://IP/moodle) y dataroot
+    - moodle.conf: Alias /moodle en Apache, AcceptPathInfo On,
+      bloquea archivos internos (vendor, composer.json)
+    - consulta si existe la tabla mdl_config: si NO existe, instala
+      por linea de comandos con install_database.php como usuario
+      wwwrun (sin asistente web) -> crea tablas y el admin
+    - cron de Moodle con systemd timer cada minuto
+    - al final comprueba que http://IP/moodle/login/index.php
+      responde 200
+
+  Preguntas probables:
+  - "Por que un rol aparte si ya tienen apache_php y mariadb?"
+      -> lo pide la tarea: el rol moodle debe funcionar SOLO en un
+         HOST limpio. Por eso trae su propio Apache, PHP y MariaDB.
+  - "Por que moodledata fuera de /srv/www?"
+      -> Moodle lo exige: si estuviera dentro de la web, cualquiera
+         podria descargar los archivos subidos sin permisos.
+  - "Por que Moodle 5.0?"
+      -> soporta PHP 8.4 (el de openSUSE Leap 16). Las versiones 5.1+
+         cambian la carpeta web a /public; 4.5 no soporta PHP 8.4.
+  - "Como saben que no reinstala cada vez?"
+      -> descarga solo si falta version.php, instala solo si no existe
+         la tabla mdl_config (2da ejecucion casi todo "ok").
+
+
+=====================================================================
+ PROBLEMAS POSIBLES
+=====================================================================
+"couldn't resolve module/action 'community.mysql.mysql_query'"
+    MASTER: ansible-galaxy collection install community.mysql --force
+
+"'vault_moodle_admin_password' is undefined"
+    el vault del MASTER es el viejo: git pull (PASO 0 y PASO 2)
+
+Falla "Descargar Moodle" (timeout / curl)
+    el HOST no tiene internet o DNS: GUIA_HOST "SI NO HAY INTERNET".
+    Luego volver a ejecutar el mismo comando.
+
+Falla "Instalar Moodle (crea tablas...)"
+    El mensaje esta oculto (no_log, porque lleva la contrasena).
+    Para verlo, en el HOST (desde el MASTER: ssh root@IP_DEL_HOST):
+      cd /srv/www/moodle
+      runuser -u wwwrun -- php admin/cli/install_database.php --agree-license --lang=en --adminuser=admin --adminpass='CONTRASENA_DEL_VAULT' --adminemail=admin@example.com --fullname="Moodle ASO - Grupo 10" --shortname=MoodleASO
+    y mandar el error. Si dice "Database tables already present",
+    ya esta instalado (volver a ejecutar el playbook).
+
+La pagina sale en blanco o "Error 500"
+    en el HOST (ssh root@IP_DEL_HOST):  tail -30 /var/log/apache2/error_log
+
+"Moodle responde" falla con 303/404, o el navegador va a otra IP
+    la IP del HOST cambio despues de instalar (wwwroot guarda la IP).
+    Restaurar el HOST a "Base", corregir hosts.yml y ejecutar de nuevo.
+
+Moodle pide "upgrade" o muestra "Environment" en rojo
+    revisar en el HOST (ssh root@IP_DEL_HOST):  php -m   y   php -i | grep max_input_vars
+    (debe decir 5000). Si falta una extension: zypper install php8-XXX
+    y avisar para agregarla a defaults/main.yml.

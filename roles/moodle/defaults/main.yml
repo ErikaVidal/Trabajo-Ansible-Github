@@ -1,6 +1,3 @@
-# 2nd Instancia: rol independiente que instala TODO lo que Moodle necesita
-# (Apache + PHP + MariaDB + Moodle). No depende de los otros roles.
-
 # Moodle 5.0: soporta PHP 8.4 (el de openSUSE Leap 16) y MariaDB 11.8
 moodle_version: "500"
 moodle_url: "https://download.moodle.org/download.php/direct/stable{{ moodle_version }}/moodle-latest-{{ moodle_version }}.tgz"
@@ -48,7 +45,7 @@ moodle_packages:
   - php8-zlib
   - mariadb
   - mariadb-client
-  - python313-PyMySQL           # lo necesitan los modulos community.mysql
-  - policycoreutils-python-utils  # semanage (permisos SELinux de moodledata)
+  - python313-PyMySQL           
+  - policycoreutils-python-utils 
   - tar
   - gzip

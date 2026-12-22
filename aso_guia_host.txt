@@ -1,0 +1,298 @@
+Confirmar que la VM esta en el snapshot "Base" (VM -> Snapshot ->
+   Snapshot Manager: el "You Are Here" esta junto a "Base").
+---------------------------------------------------------------------
+ ENTRAR COMO ROOT
+---------------------------------------------------------------------
+Sin escritorio: en "login:" escribir   root   y luego la contrasena.
+
+Con escritorio: abrir la Terminal y escribir:
+
+    su -
+
+  (pide la contrasena de root; el prompt pasa a terminar en "#")
+
+Todos los comandos siguientes se escriben como root.
+
+---------------------------------------------------------------------
+ COMPROBAR QUE HAY INTERNET
+---------------------------------------------------------------------
+    ping -c 3 opensuse.org
+
+  BIEN : aparecen 3 lineas "64 bytes from ..." y "0% packet loss".
+  MAL  : "Name or service not known", "Network is unreachable"
+         o "100% packet loss".
+         -> NO seguir. Ir a la seccion "SI NO HAY INTERNET EN LA VM"
+            al final de esta guia y volver aqui cuando funcione.
+
+Ansible necesita que el HOST tenga internet porque descarga los
+paquetes (zypper) y phpMyAdmin desde su pagina.
+
+---------------------------------------------------------------------
+  VER LA DIRECCION IP DEL HOST
+---------------------------------------------------------------------
+    ip -4 addr
+
+  Buscar la tarjeta que NO es "lo" (lo = 127.0.0.1, no sirve).
+  Ejemplo de lo que aparece:
+
+    2: enp0s3: <BROADCAST,MULTICAST,UP,LOWER_UP> ...
+        inet 192.168.1.45/24 brd 192.168.1.255 ...
+             ^^^^^^^^^^^^
+             esta es la IP del HOST (sin el "/24")
+
+  ANOTAR ESTA IP. Se pone en el MASTER en inventory/hosts.yml.
+
+  OJO: el MASTER y el HOST deben tener IPs de la MISMA red: los tres
+  primeros numeros iguales (ej. 192.168.1.45 y 192.168.1.60).
+  Si son distintos, revisar que las dos VMs usen el mismo tipo de red
+  (las dos NAT en la misma laptop, o las dos Bridged en la misma red).
+
+---------------------------------------------------------------------
+ ENCENDER SSH Y PERMITIR ENTRAR COMO ROOT
+---------------------------------------------------------------------
+En openSUSE 16, por seguridad, root NO puede entrar por SSH con
+contrasena. Ansible entra como root, asi que hay que permitirlo.
+
+5.1 Instalar el servidor SSH (casi siempre ya esta):
+
+    zypper install -y openssh-server
+
+5.2 Permitir el ingreso de root con contrasena:
+
+    echo "PermitRootLogin yes" > /etc/ssh/sshd_config.d/root.conf
+
+  (crea un archivo pequeno con esa unica linea)
+
+5.3 Encender SSH ahora y en cada arranque:
+
+    systemctl enable --now sshd
+
+    systemctl restart sshd
+
+5.4 Comprobar que esta funcionando:
+
+    systemctl status sshd
+
+  BIEN : una linea verde que dice   Active: active (running)
+  Presionar la tecla  q  para salir de esa pantalla.
+
+---------------------------------------------------------------------
+ ABRIR SSH EN EL FIREWALL
+---------------------------------------------------------------------
+    firewall-cmd --permanent --add-service=ssh
+
+    firewall-cmd --reload
+
+  Ambos deben responder:  success
+  (Si dice "ALREADY_ENABLED" tambien esta bien.)
+
+  Los demas puertos (http, samba, ftp, postgresql) los abre Ansible.
+  NO abrirlos a mano.
+
+---------------------------------------------------------------------
+ CONFIRMAR QUE EL HOST ESTA "VACIO"
+---------------------------------------------------------------------
+    rpm -q apache2 mariadb samba vsftpd postgresql-server
+
+  Lo correcto es que TODOS digan:   package ... is not installed
+  (Si alguno esta instalado, el host no esta limpio. Reinstalar o
+  volver a un snapshot limpio.)
+
+6. Confirmar que SSH esta encendido (para que Ansible pueda entrar):
+
+    systemctl is-active sshd
+
+   Debe decir:  active
+
+---------------------------------------------------------------------
+MIENTRAS ANSIBLE SE EJECUTA (opcional, se ve muy bien)
+---------------------------------------------------------------------
+Mostrar en vivo los paquetes que Ansible va instalando:
+
+    tail -f /var/log/zypp/history
+
+Van apareciendo lineas con "install|apache2|...", "install|samba|..."
+Cuando el MASTER termine, salir con  Ctrl + C.
+
+---------------------------------------------------------------------
+ DESPUES: DEMOSTRAR CADA PUNTO DE LA TAREA DESDE EL HOST
+---------------------------------------------------------------------
+Las contrasenas se ven en el MASTER con:
+    ansible-vault view group_vars/all/vault.yml
+
+--- A. Ya NO esta vacio: paquetes instalados y servicios activos ---
+
+    rpm -q apache2 php8 mariadb samba vsftpd postgresql-server php8-pgsql
+
+  Ahora todos muestran su version (antes decian "not installed").
+
+    systemctl is-active apache2 mariadb smb nmb vsftpd postgresql
+
+  Deben salir 6 lineas:  active
+
+    ss -tlnp | grep -E ':(80|21|445|5432)'
+
+  Muestra los puertos escuchando: 80 (web), 21 (FTP), 445 (Samba),
+  5432 (PostgreSQL).
+
+    firewall-cmd --list-services
+
+    firewall-cmd --list-ports
+
+  Deben aparecer: http samba ftp postgresql ssh  y  40000-40100/tcp
+  (puertos pasivos de FTP).
+
+--- B. Task 3: Apache, PHP y phpMyAdmin ---
+
+    ls /srv/www/htdocs/
+
+  Debe estar index.php (pagina de prueba) y pgtest.php.
+
+    ls -d /srv/www/phpMyAdmin*
+
+    cat /etc/apache2/conf.d/phpmyadmin.conf
+
+  Muestra que phpMyAdmin esta publicado en /phpmyadmin.
+
+--- C. Task 3: configuracion de MariaDB ---
+
+    mysql -u root -p -e "SHOW DATABASES; SELECT user, host FROM mysql.user;"
+
+  Pide la contrasena: vault_mariadb_root_password.        contra:LAsnKoakXDBah81uU41o
+  Debe aparecer la base  aso_db  y el usuario  aso_admin  (y NO la
+  base "test" ni usuarios vacios/anonimos: se borraron).
+
+--- D. Task 3: Samba (usuario de sistema, usuario Samba, directorio,
+       create mask) ---
+
+  Usuario de sistema (y su grupo):
+
+    id estudiante
+
+  Debe mostrar  ... groups=...(aso_share)   (o "grupos=" en espanol)
+
+  Usuario Samba:
+
+    pdbedit -L
+
+  Debe aparecer  estudiante:...
+
+  Directorio compartido:
+
+    ls -ld /srv/samba/aso_share
+
+  Debe verse  drwxrwsr-x ... estudiante aso_share
+  (la "s" es el setgid: lo nuevo hereda el grupo aso_share)
+
+  create mask en la configuracion:
+
+    grep -E "create mask|directory mask|valid users|path" /etc/samba/smb.conf
+
+  PRUEBA DE QUE EL create mask FUNCIONA: despues de que el MASTER suba
+  prueba.txt por Samba (GUIA_MASTER Paso 13.5):
+
+    ls -l /srv/samba/aso_share   (editar erika)
+
+  Debe verse  -rw-rw-r-- ... estudiante aso_share ... prueba.txt
+  rw-rw-r-- es 0664 = el create mask configurado.
+
+--- E. Task 3/4: FTP con la plantilla vsftpd.conf ---
+
+    cat /etc/vsftpd.conf
+
+  La primera linea dice "Ansible managed": el archivo salio de la
+  plantilla del repositorio (Task 4). Lo mismo con smb.conf:
+
+    head -3 /etc/samba/smb.conf
+
+  Archivo subido por FTP (GUIA_MASTER Paso 13.6):
+
+    ls -l /home/estudiante
+
+--- F. Task 5: PostgreSQL ---
+
+  Libreria de PHP para PostgreSQL:
+
+    rpm -q php8-pgsql
+
+    php -m | grep -i pgsql
+
+  Debe salir  pdo_pgsql  y  pgsql.
+
+  Usuario y base nuevos:
+
+    su - postgres -c "psql -c '\du'"
+
+    su - postgres -c "psql -l"
+
+  Deben aparecer el usuario  aso_pguser  y la base  aso_pgdb  (duena
+  aso_pguser).
+
+  Contrasena de postgres puesta y cifrado SCRAM:
+
+    su - postgres -c "psql -tAc \"SELECT rolname, left(rolpassword, 14) FROM pg_authid WHERE rolname IN ('postgres','aso_pguser')\""
+
+  Debe verse  SCRAM-SHA-256$  en los dos (las contrasenas se guardan
+  cifradas, nunca en texto plano).
+
+  Conexion remota y cifrado (SSL):
+
+    grep -E "^(listen_addresses|ssl|password_encryption)" /var/lib/pgsql/data/postgresql.conf
+
+  Debe verse  listen_addresses = '*'   ssl = on
+              password_encryption = scram-sha-256
+
+    grep -A4 "BEGIN ANSIBLE" /var/lib/pgsql/data/pg_hba.conf
+
+  Debe verse la regla  hostssl  (acepta remoto solo con SSL) y la
+  regla  hostnossl ... reject  (rechaza remoto sin cifrar).
+
+  PRUEBA EN VIVO: mientras el MASTER esta conectado con psql
+  (GUIA_MASTER Paso 13.8, sin escribir \q todavia), en el HOST:
+
+    su - postgres -c "psql -c 'SELECT a.usename, a.client_addr, s.ssl, s.version FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid) WHERE a.client_addr IS NOT NULL'"
+
+  Debe salir una fila:  aso_pguser | IP_DEL_MASTER | t | TLSv1.3
+  (t = true: esa conexion remota esta cifrada).
+
+--- G. Permisos de SELinux que puso Ansible ---
+
+    getsebool httpd_can_network_connect_db samba_export_all_rw ftpd_full_access
+
+  Los tres deben decir  --> on
+
+PARA MOODLE pagina:
+ir a la pagina web: 
+ http://192.168.1.6/moodle
+usuario: admin
+contraseña: Moodle#85FCet5h1
+Base de datos de Moodle:
+Contraseña: uFgJ05gD14q7hgg9xrFl
+
+Para entrar a phpMyAdmin:
+ir a la pagina web: 
+ http://192.168.1.6/phpmyadmin/
+Usuario: aso_admin
+Contraseña: xhrztAcyTZpMZPHNYjpO
+
+Para MySQL/MariaDB
+Administrador:
+Usuario: root
+Contraseña: LAsnKoakXDBah81uU41o
+Usuario creado:
+
+Usuario: aso_admin
+Contraseña: xhrztAcyTZpMZPHNYjpO
+
+Para Samba y FTP
+Usuario: estudiante
+Contraseña: PR9nPRHBDEnG2b
+
+Para PostgreSQL
+Administrador:
+Usuario: postgres
+Contraseña: DzurGM4AIGt5m3epQ9iF
+Usuario creado:
+
+Usuario: aso_pguser
+Contraseña: Ug3r8v3JzhiXIfxAksdG
